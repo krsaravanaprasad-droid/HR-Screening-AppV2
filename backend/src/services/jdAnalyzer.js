@@ -4,16 +4,25 @@ import {
   TITLE_NORMALIZATION,
   SENIORITY_PATTERNS
 } from "../data/skillTaxonomy.js";
-import { normalizeText, tokenize, unique, includesAny } from "../utils/text.js";
+import { normalizeText, tokenize, unique, includesAny, clamp } from "../utils/text.js";
 
-const EXPERIENCE_REGEX = /(\d+)\s*[-to]{0,3}\s*(\d+)?\s*\+?\s*years?/i;
-const LOCATION_REGEX = /\b([A-Za-z\s]+),\s*([A-Za-z\s]+)\b/;
+const EXPERIENCE_REGEX = /(\d+)\s*(?:-|to)?\s*(\d+)?\s*\+?\s*years?/i;
+const CITY_COUNTRY_REGEX = /\b([A-Za-z][A-Za-z\s]+),\s*([A-Za-z][A-Za-z\s]+)\b/;
+
+const splitSentences = (text) =>
+  text
+    .split(/[\n\.\!\?;]+/)
+    .map((sentence) => sentence.trim())
+    .filter(Boolean);
 
 const detectExperienceRange = (jdText) => {
   const match = jdText.match(EXPERIENCE_REGEX);
   if (!match) return { min: 0, max: 30 };
-  const min = Number(match[1]);
-  const max = match[2] ? Number(match[2]) : min + 3;
+
+  const min = clamp(Number(match[1]), 0, 40);
+  const maxRaw = match[2] ? Number(match[2]) : min + 3;
+  const max = clamp(Math.max(min, maxRaw), min, 40);
+
   return { min, max };
 };
 
@@ -21,16 +30,17 @@ const detectLocation = (jdText) => {
   const normalized = normalizeText(jdText);
   const remote = /\bremote\b/i.test(normalized);
   const hybrid = /\bhybrid\b/i.test(normalized);
-  const match = jdText.match(LOCATION_REGEX);
+  const mode = remote ? "Remote" : hybrid ? "Hybrid" : "Onsite";
 
-  if (!match) {
-    return { city: "", country: "", mode: remote ? "Remote" : hybrid ? "Hybrid" : "Onsite" };
-  }
+  const locationAnchor = jdText.match(/(?:location|based in|role in|in)\s*:?\s*([A-Za-z\s]+,\s*[A-Za-z\s]+)/i);
+  const match = locationAnchor || jdText.match(CITY_COUNTRY_REGEX);
+
+  if (!match) return { city: "", country: "", mode };
 
   return {
     city: match[1].trim(),
     country: match[2].trim(),
-    mode: remote ? "Remote" : hybrid ? "Hybrid" : "Onsite"
+    mode
   };
 };
 
@@ -65,30 +75,45 @@ const detectTitle = (jdText) => {
   return titleEntry ? titleEntry[0] : "software engineer";
 };
 
-const extractSkills = (jdText) => {
-  const normalized = normalizeText(jdText);
-  const mustSignal = /must\s*have|required|mandatory|strong/i;
+const classifySkill = (sentence) => {
+  if (/must\s*have|required|mandatory|strong\s*(in|with)?/i.test(sentence)) return "core";
+  if (/good\s*to\s*have|nice\s*to\s*have|preferred|plus|bonus/i.test(sentence)) return "secondary";
+  return "secondary";
+};
 
+const extractSkills = (jdText) => {
+  const sentences = splitSentences(jdText);
   const coreSkills = [];
   const secondarySkills = [];
   const synonyms = [];
   const relatedTechnologies = [];
 
   Object.values(SKILL_TAXONOMY).forEach((entry) => {
-    const found = entry.synonyms.some((syn) => normalized.includes(normalizeText(syn)));
-    if (!found) return;
-
     const canonical = entry.synonyms[0];
-    if (mustSignal.test(jdText)) coreSkills.push(canonical);
-    else secondarySkills.push(canonical);
+    let found = false;
 
-    synonyms.push(...entry.synonyms);
-    relatedTechnologies.push(...entry.related);
+    sentences.forEach((sentence) => {
+      const normalizedSentence = normalizeText(sentence);
+      const skillMatch = entry.synonyms.some((syn) => normalizedSentence.includes(normalizeText(syn)));
+      if (!skillMatch) return;
+      found = true;
+
+      if (classifySkill(sentence) === "core") coreSkills.push(canonical);
+      else secondarySkills.push(canonical);
+    });
+
+    if (found) {
+      synonyms.push(...entry.synonyms);
+      relatedTechnologies.push(...entry.related);
+    }
   });
 
+  const uniqueCore = unique(coreSkills);
+  const uniqueSecondary = unique(secondarySkills).filter((skill) => !uniqueCore.includes(skill));
+
   return {
-    coreSkills: unique(coreSkills),
-    secondarySkills: unique(secondarySkills),
+    coreSkills: uniqueCore,
+    secondarySkills: uniqueSecondary,
     synonyms: unique(synonyms),
     relatedTechnologies: unique(relatedTechnologies)
   };
