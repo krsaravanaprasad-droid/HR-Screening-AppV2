@@ -23,7 +23,8 @@ router.post("/analyze-jd", (req, res) => {
 
 router.post("/match-candidates", (req, res) => {
   const { intelligence, filters = {} } = req.body;
-  if (!intelligence) {
+
+  if (!intelligence || typeof intelligence !== "object") {
     return res.status(400).json({ message: "intelligence payload is required" });
   }
 

@@ -1,4 +1,15 @@
-const API_BASE = 'http://localhost:4000/api';
+const API_BASE = import.meta.env.VITE_API_BASE_URL || 'http://localhost:4000/api';
+
+const parseJson = async (res) => {
+  const body = await res.json().catch(() => ({}));
+
+  if (!res.ok) {
+    const message = body?.message || 'Unexpected server error';
+    throw new Error(message);
+  }
+
+  return body;
+};
 
 export const analyzeJD = async (jobDescription) => {
   const res = await fetch(`${API_BASE}/analyze-jd`, {
@@ -7,8 +18,7 @@ export const analyzeJD = async (jobDescription) => {
     body: JSON.stringify({ jobDescription })
   });
 
-  if (!res.ok) throw new Error('Failed to analyze JD');
-  return res.json();
+  return parseJson(res);
 };
 
 export const matchCandidates = async (intelligence, filters) => {
@@ -18,12 +28,10 @@ export const matchCandidates = async (intelligence, filters) => {
     body: JSON.stringify({ intelligence, filters })
   });
 
-  if (!res.ok) throw new Error('Failed to match candidates');
-  return res.json();
+  return parseJson(res);
 };
 
 export const fetchCandidates = async () => {
   const res = await fetch(`${API_BASE}/candidates`);
-  if (!res.ok) throw new Error('Failed to fetch candidates');
-  return res.json();
+  return parseJson(res);
 };
